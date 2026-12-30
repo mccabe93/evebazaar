@@ -106,3 +106,24 @@ pub async fn type_exists(client: &Client, type_id: i32) -> Result<bool> {
         .await?;
     Ok(row.is_some())
 }
+
+pub async fn category_exists(client: &Client, category_id: i32) -> Result<bool> {
+    let row = client
+        .query_opt("SELECT 1 FROM categories WHERE category_id = $1", &[&category_id])
+        .await?;
+    Ok(row.is_some())
+}
+
+pub async fn group_exists(client: &Client, group_id: i32) -> Result<bool> {
+    let row = client
+        .query_opt("SELECT 1 FROM groups WHERE group_id = $1", &[&group_id])
+        .await?;
+    Ok(row.is_some())
+}
+
+pub async fn market_group_exists(client: &Client, market_group_id: i32) -> Result<bool> {
+    let row = client
+        .query_opt("SELECT 1 FROM market_groups WHERE market_group_id = $1", &[&market_group_id])
+        .await?;
+    Ok(row.is_some())
+}
