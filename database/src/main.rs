@@ -9,7 +9,7 @@ mod universe;
 use std::time::{Duration, Instant};
 
 use rfesi::prelude::*;
-use tracing::info;
+use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
 use clap::Parser;
@@ -155,11 +155,17 @@ async fn activity_sync_loop(
     loop {
         info!("== activity sync starting ==");
         let phase_started = Instant::now();
-        activity::sync_all(esi, client).await?;
-        info!(
-            elapsed_secs = phase_started.elapsed().as_secs_f64(),
-            "== activity sync complete =="
-        );
+        match activity::sync_all(esi, client).await {
+            Ok(()) => info!(
+                elapsed_secs = phase_started.elapsed().as_secs_f64(),
+                "== activity sync complete =="
+            ),
+            // Returning here would take the market loop down with it.
+            Err(error) if esi::is_transient_failure(&error) => {
+                warn!(error = format!("{error:#}"), "skipping activity until next sync");
+            }
+            Err(error) => return Err(error),
+        }
         info!(interval_secs = interval.as_secs(), "sleeping until next activity sync");
         tokio::select! {
             _ = tokio::time::sleep(interval) => {}

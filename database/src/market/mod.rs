@@ -4,22 +4,33 @@ use std::time::{Instant, SystemTime};
 use anyhow::{Context, Result};
 use rfesi::prelude::*;
 use tokio_postgres::Client;
-use tracing::{debug, info, instrument};
+use tracing::{debug, info, instrument, warn};
 
 use crate::{db, taxonomy};
 
 /// Syncs live market orders for every region already stored in `regions`
 /// (populated by `universe::sync_all`, which must run first).
+///
+/// A region ESI can't serve right now is skipped until the next pass, keeping
+/// its previously stored orders. Any other error, such as a lost database
+/// connection, still aborts the sync.
 #[instrument(skip_all)]
 pub async fn sync_all(esi: &Esi, client: &Client) -> Result<()> {
     let region_ids = db::universe::region_ids(client).await?;
     let total = region_ids.len();
     info!(total, "syncing market orders across regions");
+    let mut skipped = 0;
     for (i, region_id) in region_ids.into_iter().enumerate() {
         info!(region_id, progress = i + 1, total, "syncing region orders");
-        sync_region_orders(esi, client, region_id).await?;
+        if let Err(error) = sync_region_orders(esi, client, region_id).await {
+            if !crate::esi::is_transient_failure(&error) {
+                return Err(error);
+            }
+            skipped += 1;
+            warn!(region_id, error = format!("{error:#}"), "skipping region until next sync");
+        }
     }
-    info!(total, "market orders synced");
+    info!(total, skipped, "market orders synced");
     Ok(())
 }
 
@@ -36,10 +47,12 @@ pub async fn sync_region_orders(esi: &Esi, client: &Client, region_id: i32) -> R
     let mut orders = Vec::new();
     let mut page = 1;
     loop {
-        let result = esi
-            .group_market()
-            .get_region_orders(region_id, None, Some(page), None)
-            .await;
+        let result = crate::esi::with_retry(async || {
+            esi.group_market()
+                .get_region_orders(region_id, None, Some(page), None)
+                .await
+        })
+        .await;
         let Some(batch) = crate::esi::next_page(result)
             .with_context(|| format!("fetching orders for region {region_id} page {page}"))?
         else {

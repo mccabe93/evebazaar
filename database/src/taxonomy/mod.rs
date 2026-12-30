@@ -136,9 +136,7 @@ pub async fn ensure_type(esi: &Esi, client: &Client, type_id: i32) -> Result<()>
     if db::taxonomy::type_exists(client, type_id).await? {
         return Ok(());
     }
-    let item_type = esi
-        .group_universe()
-        .get_type(type_id)
+    let item_type = crate::esi::with_retry(async || esi.group_universe().get_type(type_id).await)
         .await
         .with_context(|| format!("fetching type {type_id}"))?;
     debug!(type_id, name = %item_type.name, "backfilled type");
